@@ -280,7 +280,7 @@ family means one `TargetMap` line and one generator wrapper.
 | Bosch ME1.5.5 Opel (vehicle logs) | WinOLS CSV export (ME7 map names until an export proves otherwise) | vehicle logger, same shape and RAM names as ME7.6.2 | the ME7 six plus the boost PID via `families/opel_vehicle.py`; knock from wkrm or worst cylinder (dwkrz_0_A..3_A); overrun rows dropped; zero-WGDC and modelled-ps_w warnings | unit tests; ingest run on the one Astra G log, no maps yet |
 | Bosch ME7.6.2 Opel (vehicle logs) | WinOLS CSV export (ME7 map names until an export proves otherwise) | vehicle logger: RAM names, German descriptions, units row, time in ms | the ME7 six plus the boost PID on Opel names (nmot, rl_w, wped, pvdkds_w, ps_w, ldtvm, tevfa_w, frm_w, fra_w, tmot, wkrm); overrun rows dropped; modelled-ps_w warning | unit tests; ingest and boost (provisional axes) run on the 2026-11-04 Astra logs, no WinOLS export yet |
 | Bosch MG1CS201 (MHD) | XDF + bin | MHD | timing knock removal on main 1/2 and cold 1/2 (average or worst cylinder), Fuel scalar 1 from STFT + LTFT without fuel-cut and shift rows, compressor feed-forward + P chain check; rows near gear changes ignored | unit tests; run on the reference log and on the 2026-09-23 stage 3 logs |
-| Bosch MED9.1 (VAG 2.0 TFSI, 400862 Leon Cupra) | WinOLS CSV export (23 maps: LDR, KFVPDKSE, KFLDHBN, FKKVS, KFZW / KFZW2 / KFZWLB1 / KFZWLB2 x 3 variant copies, KFKHFM) | OpenPort RAM logger CSV (`name [unit]` headers, time_s), its MED9 boost set and fuel + ignition set, both in one folder | KFLDIMX / KFLDRL above the logged plgru_w, PID, KFVPDKSE (0 % pull, plxs = KFLDHBN x pu_w), FKKVS on teofax_w with a corrected block, knock removal split over the four timing maps by fwnwe / flb (ZWGRU), MAF check; plsolr_w reference check | unit tests on a synthetic drive; the stock export imports all 23 maps; only idle logs so far |
+| Bosch MED9.1 (VAG 2.0 TFSI, 400862 Leon Cupra) | WinOLS CSV export (30 maps: KFPLGUB, LDR, KFVPDKSE, KFLDHBN, FKKVS, KFFWL x 6 variant copies, KFZW / KFZW2 / KFZWLB1 / KFZWLB2 x 3 variant copies, KFKHFM) | OpenPort RAM logger CSV (`name [unit]` headers, time_s), its MED9 boost set and fuel + ignition set, both in one folder | KFPLGUB from the rows at 0 % duty (pvdks_w - plgru_w on rpm x ps_w), KFLDIMX / KFLDRL above plgru_w moved to the new KFPLGUB, PID, KFVPDKSE (0 % pull, plxs = KFLDHBN x pu_w), FKKVS on teofax_w with a corrected block, KFFWL near idle (tmot x tmst, warm-up trim minus hot trim, each copy by the same relative change), knock removal split over the four timing maps by fwnwe / flb (ZWGRU), MAF check; plsolr_w reference check | unit tests on a synthetic drive; the stock export imports all 30 maps; only idle logs so far |
 
 Not started: the OP-COM log source for ME1.5.5 and ME7.6.2, ME3.8, MED17.
 
@@ -288,10 +288,16 @@ MED9.1 notes (2026-12-10): the FR (Ea827 TSI, 2004) and the A2L 1K0907115S_0030 
 names. ps_w is modelled (the only pressure sensor is before the throttle), so nothing is
 fitted to it. The _0_A / _1_A / _2_A copies are VW variant coding; identical in the stock
 file. The 5120 patch for this ECU rescales the calibration and the logger reads the
-patched scaling, so the family has no 5120 option. Still to do: KFPLGUB (base boost, rpm by
-ps) from the 0 % pull; KFFWL (tmot by tmst, six copies by gearbox and fuel vapour) and
-KFFWLRL; the WinOLS import of square inverted maps without an rpm axis (KFFWL) reads them
-transposed in this export and needs the file's layout decided from its other maps.
+patched scaling, so the family has no 5120 option. KFPLGUB and KFFWL added the same day:
+KFPLGUB corrects by the mean gap between pvdks_w and the logged plgru_w at 0 % duty, so the
+altitude term (FHBASAPP - fho) x KFDPLGU and the KFWPLGTA weighting (1.0 to 1.04 in the
+stock file) stay as they are; the boost maps and KFVPDKSE use plgru_w moved by that
+correction at each row's rpm and ps. KFFWL takes the near-idle rows only (setting, 30 %
+load), because the FR puts the part-load warm-up into KFFWLRL x KFWWLML; KFFWLRL is not
+built (it fades with imlatm_w, not logged). Of the six KFFWL copies _0_A equals _4_A in
+the stock file; the coding picks one (gearbox, fuel vapour pressure). The WinOLS import now
+decides square inverted maps without an rpm axis (KFFWL) from the order the export's other
+inverted maps show; all repo exports import as before.
 
 ME1.5.5 notes (2026-10-15): the shared Opel declaration lives in
 `families/opel_vehicle.py`; ME1.5.5 and ME7.6.2 differ only in the
@@ -583,7 +589,8 @@ reference bin those tables are unprogrammed filler.
 - [ ] ME7 warmup maps never compared on real logs (no warm-up rows in the golden set).
 - [ ] PyInstaller builds, one exe per family.
 - [x] MED9.1 family, first step (2026-12-10): boost, PID, KFVPDKSE, FKKVS, ignition, MAF check.
-- [ ] MED9.1: KFPLGUB, KFFWL / KFFWLRL, first drive logs with the two logger sets.
+- [x] MED9.1: KFPLGUB, KFFWL, the WinOLS layout vote for square inverted maps (2026-12-10).
+- [ ] MED9.1: first drive logs with the two logger sets (boost set now 22 with fwnwe / flb); KFFWLRL if imlatm_w gets logged.
 - [ ] The Opel two-source families.
 
 ## How to verify a change

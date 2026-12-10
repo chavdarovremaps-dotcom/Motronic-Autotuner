@@ -161,11 +161,12 @@ def _rough(m: np.ndarray) -> float:
 
 
 def _values_run_x_first(z: np.ndarray, x: np.ndarray, y: np.ndarray, map_type: str,
-                        x_text: bool, y_text: bool) -> bool:
+                        x_text: bool, y_text: bool, layout: bool | None = None) -> bool:
     """True when the value list of an inverted map runs along the x list first
     (newer exports). Decided from whether the axis called rpm holds rpm values;
     for a map without an rpm axis and unequal axis lengths, from the smoother
-    reading."""
+    reading; for a square one (MED9.1 KFFWL, tmot by tmst) from ``layout``,
+    the order the export's other inverted maps show (:func:`export_layout`)."""
     if map_type != INVERTED_TYPE:
         return False
     x_num, y_num = looks_like_rpm(x, named=x_text), looks_like_rpm(y, named=y_text)
@@ -173,7 +174,29 @@ def _values_run_x_first(z: np.ndarray, x: np.ndarray, y: np.ndarray, map_type: s
         return bool((x_text and x_num) or (y_text and y_num))
     if x.size != y.size:
         return _rough(z.reshape(x.size, y.size)) < _rough(z.reshape(y.size, x.size))
-    return False
+    return bool(layout)
+
+
+def export_layout(lines: list[list[str]], header: dict[str, int]) -> bool | None:
+    """Whether this export writes inverted maps along the x list first, by the
+    majority of its inverted maps (at least 3 x 3) whose rpm axis settles it:
+    the axis called rpm holds rpm (x list first) or the other list does (the
+    older order). None when no map settles it."""
+    type_index = header.get("Type", _LEGACY_TYPE)
+    votes = []
+    for parts in lines:
+        if len(parts) <= 15 or type_index >= len(parts) or parts[type_index].strip() != INVERTED_TYPE:
+            continue
+        x, y = _numbers(parts[-2]), _numbers(parts[-1])
+        if x.size < 3 or y.size < 3:
+            continue
+        x_text, y_text = _axis_text(parts, header)
+        x_num, y_num = looks_like_rpm(x, named=x_text), looks_like_rpm(y, named=y_text)
+        if (x_text and x_num) or (y_text and y_num):
+            votes.append(True)
+        elif (x_text and y_num) or (y_text and x_num):
+            votes.append(False)
+    return 2 * sum(votes) > len(votes) if votes else None
 
 
 def find_map(lines: list[list[str]], winols_name: str) -> list[str] | None:
@@ -190,18 +213,19 @@ def parse_export(path: str | Path, targets: list[TargetMap]) -> ImportResult:
     lines = read_export_lines(path)
     header = header_fields(lines)
     result = ImportResult()
+    layout = export_layout(lines, header)
     for t in targets:
         status = MapStatus(t.winols_name, STATUS_MISSING, "-", t.area)
         result.rows.append(status)
         parts = find_map(lines, t.winols_name)
         if parts is None:
             continue
-        _extract(parts, t, result, status, header)
+        _extract(parts, t, result, status, header, layout)
     return result
 
 
 def _extract(parts: list[str], t: TargetMap, result: ImportResult, status: MapStatus,
-             header: dict[str, int] | None = None) -> None:
+             header: dict[str, int] | None = None, layout: bool | None = None) -> None:
     header = header or {}
     try:
         num_cols = int(float(parts[13]))
@@ -235,7 +259,7 @@ def _extract(parts: list[str], t: TargetMap, result: ImportResult, status: MapSt
         return
     type_index = header.get("Type", _LEGACY_TYPE)
     map_type = parts[type_index].strip() if type_index < len(parts) else ""
-    x_first = _values_run_x_first(z, x, y, map_type, x_text, y_text)
+    x_first = _values_run_x_first(z, x, y, map_type, x_text, y_text, layout)
     z_matrix = z.reshape(x.size, y.size).T.copy() if x_first else z.reshape(y.size, x.size)
     healed = (x_first and y.size > 1) or x.size != num_cols or y.size != num_rows  # a curve has one order
     # from here z_matrix is (y.size, x.size): x along the columns, y down the rows

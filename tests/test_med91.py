@@ -41,20 +41,27 @@ def spring(rpm):
     return np.clip(PU + 40 + (rpm - 1500) * 0.2, PU + 40, PU + 500)
 
 
+ECU_PLGRU_LOW = 40.0
+"""The ECU's plgru_w at full throttle sits this far under the real spring boost (KFPLGUB too low)."""
+
+
 def boost_rows():
-    """Three WOT pulls 2000..6000 rpm at 0, 40 and 80 % duty, 500 rpm/s, idle rows between them."""
+    """Three WOT pulls 2000..6000 rpm at 0, 40 and 80 % duty, 500 rpm/s, cruise rows between them
+    (2000 rpm, ps 500 hPa, 0 % duty, 10 hPa more before the throttle than the ECU's plgru_w)."""
     rows = []
     for duty in (0.0, 40.0, 80.0):
         for rpm in np.arange(2000, 6000, 15.0):
-            base = float(spring(rpm))
-            boost = base + duty * 12.0
-            target = base + 700.0
+            plgru = float(spring(rpm)) - ECU_PLGRU_LOW
+            boost = float(spring(rpm)) + duty * 12.0
+            target = plgru + 700.0
             rows.append({"nmot_w": rpm, "wped_w": 100.0, "wdkba": 99.0, "rl_w": 60 + boost / 20, "pvdks_w": boost,
-                         "ps_w": boost - 30, "pu_w": PU, "plsol_w": target, "plsolr_w": target - base,
-                         "plgru_w": base, "ldtvm": duty, "tans": 35.0, "tmot": 90.0, "ml_w": 3.6 * rpm / 30,
+                         "ps_w": boost - 30, "pu_w": PU, "plsol_w": target, "plsolr_w": target - plgru,
+                         "plgru_w": plgru, "ldtvm": duty, "tans": 35.0, "tmot": 90.0, "ml_w": 3.6 * rpm / 30,
                          "wkrmv": 0.0})
-        for _ in range(60):  # back to cruise, pedal released (filtered as a transient, then not WOT)
-            rows.append({**rows[-1], "wped_w": 15.0, "nmot_w": 2000.0, "ldtvm": 0.0})
+        for _ in range(60):  # back to cruise, pedal released (the first row is a transient, then not WOT)
+            rows.append({"nmot_w": 2000.0, "wped_w": 15.0, "wdkba": 15.0, "rl_w": 30.0, "pvdks_w": PU + 20,
+                         "ps_w": 500.0, "pu_w": PU, "plsol_w": 500.0, "plsolr_w": 0.0, "plgru_w": PU + 10,
+                         "ldtvm": 0.0, "tans": 35.0, "tmot": 90.0, "ml_w": 20.0, "wkrmv": 0.0})
     return rows
 
 
@@ -69,6 +76,26 @@ def fuel_rows():
                      "fra_w": 1.0, "wkrmv": knock, "dwkrz[0]": knock, "dwkrz[1]": 0.0, "dwkrz[2]": 0.0,
                      "dwkrz[3]": 0.0, "fwnwe": 1.0, "flb": 0.0})
     return rows
+
+
+def coldstart_rows():
+    """A start at 20 C idling (800 rpm, 20 % load) while tmot climbs to 79 C with the trims at +5 %, then
+    idling hot at +1 % (the base fueling error the warm-up correction takes off)."""
+    rows = []
+    idle = {"nmot_w": 800.0, "wped_w": 0.0, "wdkba": 3.0, "rl_w": 20.0, "ps_w": 300.0, "pvdks_w": PU, "tmst": 20.0,
+            "tans": 25.0, "teofax_w": 0.9, "fra_w": 1.0, "wkrmv": 0.0, "dwkrz[0]": 0.0, "dwkrz[1]": 0.0,
+            "dwkrz[2]": 0.0, "dwkrz[3]": 0.0, "fwnwe": 0.0, "flb": 0.0}
+    for tmot in np.linspace(20, 79, 600):
+        rows.append({**idle, "tmot": float(tmot), "frm_w": 1.05})
+    for _ in range(300):
+        rows.append({**idle, "tmot": 90.0, "frm_w": 1.01})
+    return rows
+
+
+TEMP12 = np.array([-35.25, -30, -24.75, -20.25, -9.75, 0, 9.75, 20.25, 39.75, 60, 90, 110.25])
+KFFWL_COPIES = {"0": 0.10, "1": 0.15, "2": 0.12, "3": 0.15, "4": 0.10, "5": 0.15}
+PLGUB_RPM = np.array([1000, 1520, 2000, 3000, 4000, 5000, 6000, 6520.0])
+PLGUB_PS = np.array([350, 500, 650, 800, 950, 1100, 1250, 1400.0])
 
 
 def make_preset():
@@ -95,6 +122,11 @@ def make_preset():
         for v in ("0", "1", "2"):
             a[f"rpm_{name}_{v}"], a[f"load_{name}_{v}"] = RPM16, LOAD12
             p.base_maps[f"base_{name}_{v}"] = np.full((16, 12), 20.25)
+    a["rpm_kfplgub"], a["ps_kfplgub"] = PLGUB_RPM, PLGUB_PS
+    p.base_maps["base_kfplgub"] = np.full((8, 8), 1000.0)
+    for v, value in KFFWL_COPIES.items():
+        a[f"tmst_kffwl_{v}"], a[f"tmot_kffwl_{v}"] = TEMP12, TEMP12
+        p.base_maps[f"base_kffwl_{v}"] = np.full((12, 12), value)
     return p
 
 
@@ -157,6 +189,7 @@ def test_copies_that_differ_get_a_block_each():
 def test_drive_with_both_sets_in_one_folder(tmp_path):
     write_log(tmp_path / "med91_boost.csv", boost_rows(), BOOST_SET)
     write_log(tmp_path / "med91_fuel.csv", fuel_rows(), FUEL_SET)
+    write_log(tmp_path / "med91_start.csv", coldstart_rows(), FUEL_SET)
     p = make_preset()
     logs = BOSCH_MED91.ingest(tmp_path, p)
     assert len(logs.wot) > 500 and len(logs.hot) > 800
@@ -182,10 +215,26 @@ def test_drive_with_both_sets_in_one_folder(tmp_path):
     assert by["kfzw2_corrected"].values[r, c] == 20.25 - removal[r, c]
     assert by["kfzw2_corrected"].values[0, 0] == 20.25
 
-    # boost: measured above the logged plgru_w, KFLDIMX axis from the logged plsolr_w
+    # KFPLGUB: the spring boost is 40 hPa over the ECU's plgru_w at full throttle, 10 hPa when cruising
+    dev = by["kfplgub_dev"].values
+    assert np.nanmax(dev) == pytest.approx(ECU_PLGRU_LOW, abs=0.5)
+    assert dev[list(PLGUB_RPM).index(2000), list(PLGUB_PS).index(500)] == pytest.approx(10, abs=0.5)
+    assert np.allclose(by["kfplgub"].values, 1000 + np.nan_to_num(dev))
+
+    # boost: measured above plgru_w moved to the new KFPLGUB, KFLDIMX axis from plsol_w minus it
     assert "kfldrl" in by and "boost_axis_kfldimx" in by
     assert by["boost_axis_kfldimx"].values[-1] == pytest.approx(700, abs=50)
-    assert any("measured from the logged base boost plgru_w" in m for m in res.messages)
+    assert any("the logged plgru_w moved to the new KFPLGUB" in m for m in res.messages)
+
+    # KFFWL: +5 % while warming up against +1 % hot is +4 %; three versions of the six copies
+    err = by["kffwl_error"].values
+    row, col = list(TEMP12).index(20.25), list(TEMP12).index(39.75)
+    assert err[row, col] == pytest.approx(4.0, abs=1e-6)
+    assert np.isnan(err[:, TEMP12 >= 80]).all()
+    for key, value in (("kffwl_kffwl_0_a", 0.10), ("kffwl_kffwl_1_a", 0.15), ("kffwl_kffwl_2_a", 0.12)):
+        assert by[key].values[row, col] == pytest.approx((1 + value) * 1.04 - 1)
+        assert by[key].values[0, 0] == pytest.approx(value)
+    assert by["kffwl_kffwl_0_a"].title.startswith("KFFWL_0_A / KFFWL_4_A")
 
     # KFVPDKSE on the logged plgru_w and KFLDHBN at the pulls' 35 C
     k = by["kfvpdkse"].values
@@ -214,3 +263,9 @@ def test_stock_leon_cupra_export_imports_every_map():
     assert r.axes["rpm_kfzw_0"][0] == 500 and r.axes["rpm_boost"].size == 16
     assert r.base_maps["base_kfzw_0"][0, 0] == 20.25
     assert np.abs(r.base_maps["base_kfzw2_0"] - r.base_maps["base_kfzw_0"]).max() == 4.5
+    # KFFWL rows tmst, columns tmot: no enrichment once hot (tmot 90 up) nor after a warm start (tmst 60 up)
+    kffwl = r.base_maps["base_kffwl_0"]
+    assert r.axes["tmot_kffwl_0"][-2] == 90 and r.axes["tmst_kffwl_0"][9] == 60
+    assert (kffwl[:, -2:] == 0).all() and (kffwl[9:, :] == 0).all() and kffwl[0, 0] == pytest.approx(0.219, abs=1e-3)
+    assert (np.diff(kffwl[0]) <= 0).all()
+    assert r.axes["rpm_kfplgub"].size == 8 and r.axes["ps_kfplgub"].tolist()[0] == 350

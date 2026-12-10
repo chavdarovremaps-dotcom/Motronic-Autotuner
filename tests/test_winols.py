@@ -230,3 +230,22 @@ def test_a_single_value_reads_as_a_one_by_one_map(tmp_path):
     path = write(tmp_path, HEADER64, line64("LDRQ0S", 1, 1, [2.0], [], [], map_type="eEinzel"))
     r = parse_export(path, [TargetMap("LDRQ0S", "row_ldrq0s", "col_ldrq0s", "base_ldrq0s", "PID")])
     assert r.rows[0].ok and r.base_maps["base_ldrq0s"].tolist() == [[2.0]]
+
+
+TEMP3, START3 = [-20, 20, 60], [-10, 10, 30]
+KFFWL = TargetMap("KFFWL", "tmst_kffwl", "tmot_kffwl", "base_kffwl", "W")
+
+
+def test_square_inverted_map_without_rpm_follows_the_exports_other_maps(tmp_path):
+    # MED9.1 KFFWL (tmot by tmst, 12 x 12 in the 400862 export): nothing in it says which list the values
+    # run along, the export's KFVPDKSD does
+    z = np.arange(9, dtype=float)
+    kffwl = line64("KFFWL_0_A", 3, 3, z, TEMP3, START3, x_name="Motor-Temperatur", y_name="Motorstarttemperatur",
+                   map_type="eZweiInv")
+    new = line64("KFVPDKSD", 3, 3, z, RPM3, RATIO3, x_unit="U/min", y_unit="-", map_type="eZweiInv")
+    old = line64("KFVPDKSD", 3, 3, z, RPM3, RATIO3, x_unit="-", y_unit="U/min", map_type="eZweiInv")
+    for other, expected in ((new, z.reshape(3, 3).T), (old, z.reshape(3, 3)), (None, z.reshape(3, 3))):
+        path = write(tmp_path, HEADER64, kffwl, *([other] if other else []))
+        r = parse_export(path, [KFFWL])
+        np.testing.assert_array_equal(r.base_maps["base_kffwl"], expected)   # rows tmst, columns tmot
+        assert r.axes["tmot_kffwl"].tolist() == TEMP3 and r.axes["tmst_kffwl"].tolist() == START3
