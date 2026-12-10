@@ -91,7 +91,7 @@ def generate_kffwl(data_warm: pd.DataFrame, data_hot: pd.DataFrame, v: dict[str,
         e, counts = bilinear(tmot, tmst, err, axis_tmot, axis_tmst, min_samples)
         e[:, axis_tmot >= hot_temp] = np.nan
         base = np.asarray(c.values, dtype=float)
-        new = (1.0 + base) * (1.0 + np.nan_to_num(e, nan=0.0) / 100.0) - 1.0
+        new = np.where(np.isfinite(e), (1.0 + base) * (1.0 + np.nan_to_num(e, nan=0.0) / 100.0) - 1.0, base)
         clipped = int((new < 0).sum())
         new = np.maximum(new, 0.0)
         label = " / ".join(g.label for g in group)

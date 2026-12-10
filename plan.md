@@ -295,7 +295,9 @@ stock file) stay as they are; the boost maps and KFVPDKSE use plgru_w moved by t
 correction at each row's rpm and ps. KFFWL takes the near-idle rows only (setting, 30 %
 load), because the FR puts the part-load warm-up into KFFWLRL x KFWWLML; KFFWLRL is not
 built (it fades with imlatm_w, not logged). Of the six KFFWL copies _0_A equals _4_A in
-the stock file; the coding picks one (gearbox, fuel vapour pressure). The WinOLS import now
+the stock file; the coding picks one (gearbox, fuel vapour pressure). The 400862 Leon Cupra
+is a manual (user, 2026-12-10), so only KFFWL_0_A is corrected: a setting, default _0_A.
+The timing maps still get all three copies, since their selector is not certain. The WinOLS import now
 decides square inverted maps without an rpm axis (KFFWL) from the order the export's other
 inverted maps show; all repo exports import as before.
 

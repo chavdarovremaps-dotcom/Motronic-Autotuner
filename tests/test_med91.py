@@ -226,15 +226,20 @@ def test_drive_with_both_sets_in_one_folder(tmp_path):
     assert by["boost_axis_kfldimx"].values[-1] == pytest.approx(700, abs=50)
     assert any("the logged plgru_w moved to the new KFPLGUB" in m for m in res.messages)
 
-    # KFFWL: +5 % while warming up against +1 % hot is +4 %; three versions of the six copies
+    # KFFWL: +5 % while warming up against +1 % hot is +4 %, on the manual gearbox's copy _0_A only
     err = by["kffwl_error"].values
     row, col = list(TEMP12).index(20.25), list(TEMP12).index(39.75)
     assert err[row, col] == pytest.approx(4.0, abs=1e-6)
     assert np.isnan(err[:, TEMP12 >= 80]).all()
-    for key, value in (("kffwl_kffwl_0_a", 0.10), ("kffwl_kffwl_1_a", 0.15), ("kffwl_kffwl_2_a", 0.12)):
-        assert by[key].values[row, col] == pytest.approx((1 + value) * 1.04 - 1)
-        assert by[key].values[0, 0] == pytest.approx(value)
-    assert by["kffwl_kffwl_0_a"].title.startswith("KFFWL_0_A / KFFWL_4_A")
+    assert by["kffwl"].title.startswith("KFFWL_0_A corrected")
+    assert by["kffwl"].values[row, col] == pytest.approx(1.10 * 1.04 - 1) and by["kffwl"].values[0, 0] == 0.10
+    assert not [k for k in by if k.startswith("kffwl_kffwl")]
+
+    # another coding: the copy set in the settings
+    p.params["kffwl_copy"] = "2"
+    by = {m.key: m for m in BOSCH_MED91.run_all(p, logs).maps}
+    assert by["kffwl"].title.startswith("KFFWL_2_A corrected")
+    assert by["kffwl"].values[row, col] == pytest.approx(1.12 * 1.04 - 1)
 
     # KFVPDKSE on the logged plgru_w and KFLDHBN at the pulls' 35 C
     k = by["kfvpdkse"].values

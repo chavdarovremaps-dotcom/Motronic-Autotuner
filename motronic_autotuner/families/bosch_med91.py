@@ -21,10 +21,11 @@ the functions from the MED9.1 FR (Ea827 TSI, 2004). Against ME7:
   MED9 transform of the 0 % duty pull, as on ME7.6.2, with plxs = KFLDHBN x pu:
   KFLDHBN (rpm by charge temperature) is read at the median tans of the pulls.
 - FKKVS is on teofax_w (effective injection time before fine adjustment) by rpm.
-- KFFWL (tmot by the start temperature tmst, six variant copies by gearbox and
-  fuel vapour pressure) from the warm-up trims near idle
-  (:mod:`generators.warmup_map`). KFFWLRL, the part-load offset fading with
-  the air mass since the start, is left alone: that needs imlatm_w.
+- KFFWL (tmot by the start temperature tmst) from the warm-up trims near idle
+  (:mod:`generators.warmup_map`). Of its six variant copies (gearbox by fuel
+  vapour pressure, set by the coding) only the one the car runs is corrected,
+  a setting: _0_A for a manual gearbox. KFFWLRL, the part-load offset fading
+  with the air mass since the start, is left alone: that needs imlatm_w.
 - The base timing blends KFZW, KFZW2, KFZWLB1 and KFZWLB2 by the intake cam
   factor fwnwe and the flap factor flb (ZWGRU); the knock is split the same way
   (:mod:`generators.ignition_blend`). Each has three variant copies, _0_A to
@@ -66,6 +67,14 @@ TIMING_STEP = 0.75
 VARIANTS = ("0", "1", "2")
 WARMUP_VARIANTS = ("0", "1", "2", "3", "4", "5")
 """KFFWL copies: manual, automatic, DSG / CVT gearbox, each with fuel vapour pressure not critical / critical."""
+WARMUP_COPY_LABELS = {
+    "0": "manual gearbox, fuel vapour pressure not critical",
+    "1": "manual gearbox, fuel vapour pressure critical",
+    "2": "automatic, fuel vapour pressure not critical",
+    "3": "automatic, fuel vapour pressure critical",
+    "4": "DSG / CVT, fuel vapour pressure not critical",
+    "5": "DSG / CVT, fuel vapour pressure critical",
+}
 PLGRU_COLUMN = "__plgru_new"
 IGNITION_MAPS = tuple(name for name, _, _ in BLEND)
 
@@ -156,6 +165,10 @@ PARAMS = [
               group=IGNITION, unit="deg", decimals=2, minimum=0,
               tip="Cells whose weighted average retard is under this keep their timing: the bilinear weighting "
                   "leaks a sliver of a knock event into the neighbouring cells."),
+    ParamSpec("kffwl_copy", "KFFWL: the car's copy", "choice", "0", section=me7.GENERAL, group="Warm-up (KFFWL)",
+              choices=tuple((f"KFFWL_{v}_A: {label}", v) for v, label in WARMUP_COPY_LABELS.items()),
+              tip="The coding picks one of the six KFFWL copies by gearbox and fuel vapour pressure (FR VARLC); "
+                  "only that one is corrected. _0_A for a manual gearbox."),
     ParamSpec("kffwl_load_max", "KFFWL: load up to", "float", 30.0, section=me7.GENERAL, group="Warm-up (KFFWL)",
               unit="%", decimals=0, minimum=0, maximum=200,
               tip="KFFWL holds the warm-up enrichment near idle; above this load the part-load offset KFFWLRL "
@@ -376,15 +389,18 @@ def _fuel(ctx: RunContext):
 
 
 def _warmup(ctx: RunContext):
-    """KFFWL from the warm-up trims near idle, each variant copy by the same relative change."""
+    """KFFWL from the warm-up trims near idle, on the copy the car's coding runs (setting)."""
     p = ctx.preset
     need = ("rpm", "load", "tmot", "tmst", "stft", "ltft")
-    copies = []
-    for v in WARMUP_VARIANTS:
-        base, a_tmst, a_tmot = p.base_map(f"base_kffwl_{v}"), p.axis(f"tmst_kffwl_{v}"), p.axis(f"tmot_kffwl_{v}")
-        if base is not None and a_tmst is not None and a_tmot is not None:
-            copies.append(WarmupCopy(f"KFFWL_{v}_A", np.asarray(base, dtype=float),
-                                     np.asarray(a_tmst, dtype=float).ravel(), np.asarray(a_tmot, dtype=float).ravel()))
+    v = str(ctx.p("kffwl_copy", "0"))
+    if v not in WARMUP_COPY_LABELS:
+        raise ValueError(f"KFFWL copy {v!r} is not one of _0_A to _5_A.")
+    base, a_tmst, a_tmot = p.base_map(f"base_kffwl_{v}"), p.axis(f"tmst_kffwl_{v}"), p.axis(f"tmot_kffwl_{v}")
+    if base is None or a_tmst is None or a_tmot is None:
+        raise ValueError(f"KFFWL_{v}_A, the copy set for this car, is not imported.")
+    copies = [WarmupCopy(f"KFFWL_{v}_A", np.asarray(base, dtype=float), np.asarray(a_tmst, dtype=float).ravel(),
+                         np.asarray(a_tmot, dtype=float).ravel())]
+    ctx.messages.append(f"KFFWL: correcting KFFWL_{v}_A ({WARMUP_COPY_LABELS[v]}); the other copies are left alone.")
     warm = complete_rows(ctx.logs.warmup, p, need)
     if not len(warm):
         raise ValueError(f"no warm-up rows with {', '.join(p.var(c) for c in need)} (the fuel + ignition set, "
@@ -480,7 +496,7 @@ GENERATORS = [
     GeneratorSpec("kfvpdkse", "Throttle Handover (KFVPDKSE from the 0 % duty pull, KFLDHBN)", ("wot",),
                   ("rpm_kfvpdkse", "ratio_kfvpdkse", "rpm_kfldhbn"), _kfvpdkse, required_base_maps=("base_kfldhbn",)),
     GeneratorSpec("fuel", "Fuel Trim (FKKVS on teofax_w)", ("hot",), ("rpm_fuel", "te"), _fuel),
-    GeneratorSpec("warmup", "Warmup Enrichment (KFFWL near idle, by tmot and tmst)", ("warmup",),
+    GeneratorSpec("warmup", "Warmup Enrichment (KFFWL near idle, by tmot and tmst, the car's copy)", ("warmup",),
                   (tuple(f"tmst_kffwl_{v}" for v in WARMUP_VARIANTS),), _warmup),
     GeneratorSpec("ignition", "Ignition Knock (KFZW / KFZW2 / KFZWLB1 / KFZWLB2, split by fwnwe and flb)", ("full",),
                   (("rpm_kfzw_0", "rpm_kfzw_1", "rpm_kfzw_2"),), _ignition),
